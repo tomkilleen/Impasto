@@ -1,0 +1,22 @@
+{
+  "name": "@tomkilleen/Impasto",
+  "version": "0.1.0",
+  "description": "Thick oil paint from a tube, smeared with a palette knife. A dependency-free canvas painting engine for the web.",
+  "type": "module",
+  "main": "./src/impasto.js",
+  "module": "./src/impasto.js",
+  "exports": {
+    ".": "./src/impasto.js",
+    "./global": "./dist/impasto.global.js"
+  },
+  "files": ["src", "dist", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npx --yes serve ."
+  },
+  "keywords": ["painting", "canvas", "impasto", "oil paint", "palette knife", "drawing", "creative coding"],
+  "author": "Tom Killeen",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/tomkilleen/Impasto.git" },
+  "homepage": "https://tomkilleen.github.io/Impasto/"
+}

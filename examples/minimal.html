@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Impasto: minimal example</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 14px system-ui, sans-serif; }
+  #paint { position: fixed; inset: 0; width: 100%; height: 100%; }
+  .tools { position: fixed; left: 12px; bottom: 12px; display: flex; gap: 6px; }
+  .tools button { padding: 8px 12px; border: 0; border-radius: 8px; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .15); }
+</style>
+</head>
+<body>
+<canvas id="paint"></canvas>
+<div class="tools">
+  <button data-tool="tube">Tube</button>
+  <button data-tool="knife">Knife</button>
+  <button data-color="#c3261b">Red</button>
+  <button data-color="#20359b">Blue</button>
+  <button id="undo">Undo</button>
+</div>
+
+<!-- The plain-script build works straight from your file system. -->
+<script src="../dist/impasto.global.js"></script>
+<script>
+  const paint = Impasto.createImpasto(document.getElementById('paint'), {
+    color: '#f4be1c',
+    config: Impasto.PRESETS['Heavy body'],
+  });
+  document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => paint.setTool(b.dataset.tool));
+  document.querySelectorAll('[data-color]').forEach(b => b.onclick = () => { paint.setColor(b.dataset.color); paint.setTool('tube'); });
+  document.getElementById('undo').onclick = () => paint.undo();
+</script>
+</body>
+</html>

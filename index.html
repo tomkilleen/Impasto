@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Impasto</title>
+<meta name="description" content="Thick oil paint from a tube, smeared with a palette knife. An open-source canvas toy for the web.">
+<meta name="claude:search" content="A tiny oil painting toy. Hold down to squeeze thick paint from a tube, then switch to a palette knife and smear it around. The paint has real thickness, lit so ridges and dollops catch the light on a full-screen primed canvas, with round white tool buttons floating at the corners. Similar to the paint tube and palette knife tools in ArtRage.">
+<style>
+/* VOICE: the same quiet toy-box as Orbits: white, round, nothing extra
+   IDEA: a sheet of primed canvas with the tools floating at its corners
+   PICTURE: the full-bleed canvas, lit from top-left so thickness shows
+   COLOUR and TYPE: Orbits tokens (white glass buttons, slate ink, shadcn popovers), system sans
+   LAYOUT: settings top-left, undo/save/new top-right; bottom: the tube with its colour and size in one capsule, the knife on its own */
+:root{
+  --bg:#fff;--fg:hsl(222.2 84% 4.9%);--primary:hsl(222.2 47.4% 11.2%);--secondary:hsl(210 40% 96.1%);
+  --border:hsl(214.3 31.8% 91.4%);--muted:#6b7280;--muted-2:#9ca3af;--glass:#fff;--glass-hover:hsl(210 40% 97%);
+  --b:40px;--i:16px;--g:8px;--edge:50px;color-scheme:light}
+@media (max-width:640px){:root{--b:46px;--i:20px;--g:4px;--edge:8px}}
+/* bottom controls are what the thumb uses most, so they get bigger targets: 58px on phones (Apple asks for at least 44) */
+:root{--bb:50px;--bi:20px}@media (max-width:640px){:root{--bb:58px;--bi:24px}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overscroll-behavior:none}
+body{background:var(--bg);color:var(--fg);font:14px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.stage{position:fixed;inset:0}
+#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block;cursor:crosshair}
+</style>
+<div class="stage" id="stage"><canvas id="cv"></canvas></div>
+
+<style>
+.bar{position:fixed;left:0;right:0;z-index:20;pointer-events:none;height:var(--b)}
+.bar>*{pointer-events:auto}
+.bar.top{top:calc(12px + env(safe-area-inset-top,0px))}
+.bar.bottom{--b:var(--bb);--i:var(--bi);bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+.left{position:absolute;left:calc(var(--edge) + env(safe-area-inset-left,0px));top:0}
+.right{position:absolute;right:calc(var(--edge) + env(safe-area-inset-right,0px));top:0}
+.center{position:absolute;left:50%;top:0;transform:translateX(-50%)}
+.group{display:flex;align-items:center;gap:var(--g)}
+.bar .group{gap:12px}
+@media (max-width:640px){.bar .group{gap:10px}.bar.bottom .group{gap:14px}}
+.ib{position:relative;width:var(--b);height:var(--b);border-radius:999px;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none;background:var(--glass);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);color:var(--muted);transition:background-color .15s,color .15s,opacity .15s}
+@media (hover:hover){.ib:hover{background:var(--glass-hover)}}
+.ib svg{width:var(--i);height:var(--i)}
+.ib.on,.ib.on:hover{background:var(--fg);color:var(--bg)}
+.ib:disabled{opacity:.5;pointer-events:none}
+.chip{width:calc(var(--i) + 4px);height:calc(var(--i) + 4px);border-radius:50%;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .14)}
+.ib.on .chip{box-shadow:0 0 0 2px var(--bg)}
+.ib:focus-visible,.tab:focus-visible,.sw:focus-visible,.seg button:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+.tabs{display:flex;align-items:center;height:var(--b);padding:4px;gap:2px;border-radius:999px;background:var(--glass);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.tabs{position:relative}
+.ind{position:absolute;top:4px;bottom:4px;left:0;border-radius:999px;background:var(--fg);transition:transform .32s cubic-bezier(.3,.8,.2,1),width .32s cubic-bezier(.3,.8,.2,1)}
+.tab{position:relative;z-index:1;height:100%;padding:0 14px;border:0;border-radius:999px;background:transparent;cursor:pointer;font-size:13px;font-weight:500;letter-spacing:.01em;color:var(--muted);transition:background-color .2s,color .2s}
+@media (hover:hover){.tab:hover{color:var(--fg)}}
+.tab[aria-selected=true]{color:var(--bg)}
+/* morphing pill: while the tube is in hand its button stretches sideways to show colour and size;
+   for the knife it shrinks back to a plain circle */
+.morph,.well{position:relative;height:var(--b);border-radius:999px;background:var(--glass);display:flex;align-items:center;padding:4px}
+.morph .ib,.well .ib{width:calc(var(--b) - 8px);height:calc(var(--b) - 8px);background:transparent}
+.more{display:flex;align-items:center;gap:2px;overflow:hidden;max-width:0;margin-left:0;transition:max-width .26s cubic-bezier(.4,0,.2,1),margin-left .26s cubic-bezier(.4,0,.2,1)}
+.more .ib{flex:none;opacity:0;transform:scale(.5);transition:opacity .1s ease,transform .18s ease}
+.morph.open .more{max-width:calc(2 * (var(--b) - 8px) + 2px);margin-left:2px;transition:max-width .52s cubic-bezier(.16,1,.3,1),margin-left .52s cubic-bezier(.16,1,.3,1)}
+.morph.open .more .ib{opacity:1;transform:none;transition:opacity .22s ease calc(60ms + var(--st) * 50ms),transform .5s cubic-bezier(.16,1,.3,1) calc(60ms + var(--st) * 50ms),background-color .15s}
+.morph:not(.open) .more{pointer-events:none}
+@media (hover:hover){.morph .ib:not(.on):hover,.well .ib:not(.on):hover{background:var(--glass-hover)}}
+.more [data-pop].on{background:var(--secondary);color:inherit}
+.more [data-pop].on .chip{box-shadow:inset 0 0 0 1px rgb(0 0 0 / .14)}
+.ib.tool.on{background:var(--fg);color:var(--bg);transition:background-color .25s,color .25s}
+.bar .group.split{gap:20px}
+#size svg{width:calc(var(--i) + 8px);height:calc(var(--i) + 8px)}
+#size circle{stroke:#c2c7cf;stroke-width:1.4;transition:stroke .2s,stroke-width .2s}
+#size circle.on{stroke:var(--fg);stroke-width:2.2}
+#size circle.in.on{fill:var(--fg)}
+@media (max-width:640px){.tab{font-size:14px;padding:0 13px}}
+</style>
+<div class="bar top">
+  <div class="left"><button class="ib" data-icon="settings" id="devBtn" title="Settings" aria-label="Settings" aria-expanded="false"></button></div>
+  <div class="right group">
+    <button class="ib" data-icon="undo" id="undo" title="Undo" aria-label="Undo"></button>
+    <button class="ib" data-icon="download" id="save" title="Save" aria-label="Save" hidden></button>
+    <button class="ib" data-icon="newPage" id="clear" title="New canvas" aria-label="New canvas"></button>
+  </div>
+</div>
+<div class="bar bottom">
+  <div class="center group split">
+    <div class="morph open" id="tubecol" role="group" aria-label="Tube">
+      <button class="ib tool on" data-icon="tube" id="tTube" title="Tube" aria-label="Tube" aria-pressed="true"></button>
+      <div class="more">
+        <button class="ib" data-pop="pop-color" title="Paint colour" aria-label="Paint colour" style="--st:0"><span class="chip" id="chip"></span></button>
+        <button class="ib" id="size" title="Size" aria-label="Size" style="--st:1"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10.6"/><circle cx="12" cy="12" r="6.6"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+      </div>
+    </div>
+    <div class="well"><button class="ib tool" data-icon="knife" id="tKnife" title="Palette knife" aria-label="Palette knife" aria-pressed="false"></button></div>
+  </div>
+</div>
+
+<style>
+.pop{position:fixed;z-index:30;width:192px;padding:12px;border-radius:14px;background:var(--bg);color:var(--fg);box-shadow:0 0 0 1px rgb(15 23 42 / .06),0 16px 36px -12px rgb(15 23 42 / .22),0 4px 10px -4px rgb(15 23 42 / .08);visibility:hidden;opacity:0;transform:translateY(10px) scale(.92);transform-origin:var(--ox,50%) 100%;transition:opacity .12s ease,transform .16s ease,visibility 0s .16s}
+.pop:not(.open){pointer-events:none}
+.pop.open{visibility:visible;opacity:1;transform:none;transition:opacity .16s ease,transform .38s cubic-bezier(.16,1,.3,1)}
+.pop .sw{opacity:0;transform:translateY(6px) scale(.85);transition:opacity .12s,transform .12s}
+.pop.open .sw{opacity:1;transform:none;transition:opacity .22s ease calc(40ms + var(--d)),transform .4s cubic-bezier(.16,1,.3,1) calc(40ms + var(--d))}
+.pop.open .sw.sel{transform:scale(1.15)}
+.pop.wide{width:236px}
+#pop-color{width:auto;max-width:212px}
+#pop-color .lab{display:none}
+#pop-color .swatches{justify-content:center}
+.lab{font-size:12px;font-weight:500;color:var(--muted);display:block;margin-bottom:8px}
+.swatches{display:flex;flex-wrap:wrap;gap:8px}
+.sw{width:24px;height:24px;border-radius:50%;border:2px solid transparent;padding:0;cursor:pointer;transition:transform .15s}
+@media (hover:hover){.sw:hover{transform:scale(1.1)}}
+.sw.light{border-color:#d1d5db}
+.sw.sel{border-color:#000;transform:scale(1.15)}
+@media (max-width:640px){.sw{width:34px;height:34px}.swatches{gap:12px}#pop-color{max-width:262px;padding:14px}}
+.seg{display:flex;padding:3px;gap:2px;border-radius:999px;background:var(--secondary)}
+.seg button{flex:1;height:30px;border:0;border-radius:999px;background:transparent;cursor:pointer;font-size:12px;font-weight:500;color:var(--muted)}
+.seg button.on{background:var(--fg);color:var(--bg)}
+/* tour: a two-step coach mark, dark and quiet like a Linear tooltip */
+.tour{position:fixed;z-index:40;width:max-content;max-width:min(240px,calc(100vw - 24px));padding:8px 12px;border-radius:9px;background:#0a0a0a;color:#ededed;box-shadow:0 0 0 1px rgb(255 255 255 / .08),0 12px 32px -8px rgb(0 0 0 / .45),0 2px 6px rgb(0 0 0 / .2);opacity:0;transform:translateY(6px) scale(.98);transform-origin:var(--ax,50%) 100%;transition:opacity .18s ease,transform .22s cubic-bezier(.2,.8,.2,1),left .3s cubic-bezier(.2,.8,.2,1);pointer-events:none}
+.tour.on{opacity:1;transform:none}
+.tour.on{pointer-events:auto;cursor:pointer}
+.tour::after{content:"";position:absolute;left:var(--ax,50%);bottom:-5px;width:10px;height:10px;margin-left:-5px;background:#0a0a0a;transform:rotate(45deg);border-radius:0 0 2px 0;box-shadow:1px 1px 0 rgb(255 255 255 / .08)}
+.tour p{margin:0;font-size:13px;line-height:1.45;color:#ededed;letter-spacing:-.003em}
+.ib.pulse::after{content:"";position:absolute;inset:-3px;border-radius:999px;box-shadow:0 0 0 0 rgb(10 10 10 / .32);animation:pulse 1.8s cubic-bezier(.2,.8,.2,1) infinite;pointer-events:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgb(10 10 10 / .32)}70%,100%{box-shadow:0 0 0 9px rgb(10 10 10 / 0)}}
+</style>
+<div class="pop wide" id="pop-color"><span class="lab">Paint</span><div class="swatches" id="tubes"></div></div>
+<div class="tour" id="tour" role="status" aria-live="polite"><p id="tourP"></p></div>
+
+<style>
+/* settings sheet: stays open while you paint so changes can be felt straight away */
+.sheet{position:fixed;z-index:35;left:calc(var(--edge) + env(safe-area-inset-left,0px));top:calc(12px + var(--b) + 10px + env(safe-area-inset-top,0px));width:300px;max-height:calc(100% - 2 * (12px + var(--b)) - 40px);overflow-y:auto;overscroll-behavior:contain;padding:4px 14px 14px;border-radius:6px;background:var(--bg);border:1px solid var(--border);box-shadow:0 10px 24px -6px rgb(0 0 0 / .14),0 2px 4px -2px rgb(0 0 0 / .08);visibility:hidden;opacity:0;transform:translateY(-4px);transition:opacity .15s,transform .15s,visibility 0s .15s;user-select:text;-webkit-user-select:text}
+.sheet.open{visibility:visible;opacity:1;transform:none;transition:opacity .15s,transform .15s}
+@media (max-width:640px){.sheet{left:8px;right:8px;width:auto;top:auto;bottom:calc(16px + var(--bb) + 10px + env(safe-area-inset-bottom,0px));max-height:52vh}}
+.sh-head{position:sticky;top:-4px;margin:0 -14px;padding:12px 14px 8px;background:var(--bg);display:flex;align-items:center;justify-content:space-between;z-index:1;border-bottom:1px solid #f1f5f9}
+.sh-head b{font-size:13px;font-weight:600}
+.sh-head .x{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;display:grid;place-items:center}
+.sh-head .x svg{width:16px;height:16px}
+.sec{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted-2);margin:16px 0 2px;padding-top:12px;border-top:1px solid #e5e7eb}
+.presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.presets button{height:28px;padding:0 11px;border:0;border-radius:999px;background:var(--secondary);color:var(--muted);font-size:12px;font-weight:500;cursor:pointer;transition:background-color .15s,color .15s}
+.presets button.on{background:var(--fg);color:var(--bg)}
+@media (hover:hover){.presets button:not(.on):hover{color:var(--fg)}}
+.row{margin-top:12px}
+.lab-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.lab-row label,.lab-row span.l{font-size:12px;font-weight:500;color:var(--fg)}
+.val{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#4b5563;font-variant-numeric:tabular-nums}
+.hintx{font-size:11px;line-height:1.4;color:var(--muted-2);margin-top:5px}
+input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:20px;background:transparent;cursor:pointer;margin:0;--pct:50%}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:linear-gradient(to right,var(--primary) var(--pct),var(--secondary) var(--pct))}
+input[type=range]::-moz-range-track{height:6px;border-radius:999px;background:var(--secondary)}
+input[type=range]::-moz-range-progress{height:6px;border-radius:999px;background:var(--primary)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-6px;border-radius:50%;border:2px solid var(--primary);background:var(--bg)}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;border:2px solid var(--primary);background:var(--bg)}
+@media (max-width:640px){input[type=range]{height:26px}input[type=range]::-webkit-slider-thumb{width:22px;height:22px;margin-top:-8px}}
+input[type=color]{width:40px;height:26px;padding:0;border:1px solid var(--border);border-radius:6px;background:none;cursor:pointer}
+.code{margin:8px 0 0;padding:8px 10px;max-height:150px;overflow:auto;border-radius:6px;background:var(--secondary);font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#334155;white-space:pre}
+.acts{display:flex;gap:8px;margin-top:10px}
+.pbtn{flex:1;height:34px;display:flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:6px;background:var(--secondary);cursor:pointer;font-size:13px;font-weight:500}
+@media (hover:hover){.pbtn:hover{background:hsl(210 40% 93%)}}
+</style>
+<div class="sheet" id="sheet" role="dialog" aria-label="Settings">
+  <div class="sh-head"><b>Settings</b><button class="x" data-icon="x" id="devClose" aria-label="Close settings"></button></div>
+  <div class="sec" style="margin-top:6px;border-top:0;padding-top:0">Presets</div><div class="presets" id="presets"></div>
+  <div id="controls"></div>
+  <div class="sec">Config</div>
+  <div class="hintx">Only values you have changed. Pass them as <code>config</code> to <code>createImpasto()</code>, or call <code>impasto.set({...})</code>.</div>
+  <pre class="code" id="json">{}</pre>
+  <div class="acts"><button class="pbtn" id="copyCfg">Copy</button><button class="pbtn" id="resetCfg">Reset all</button></div>
+  <div class="acts"><button class="pbtn" id="replayTour">Show the tour again</button></div>
+</div>
+
+<script type="module">
+/* Demo UI for Impasto. The paint itself lives in src/impasto.js; this file is only the toolbar, tour and settings. */
+import { createImpasto, DEFAULTS, PRESETS, PALETTE } from './src/impasto.js';
+
+const $ = (id) => document.getElementById(id);
+const SIZES = [0.65, 1, 1.6];
+let saved = {}; try { saved = JSON.parse(localStorage.getItem('impasto-config') || '{}'); } catch (e) {}
+let cur = 1, size = 1;
+
+const impasto = createImpasto($('cv'), { config: saved, color: PALETTE[cur].hex, size: SIZES[size] });
+window.impasto = impasto;   // handy for poking at from the console
+
+const ICON = {
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  newPage: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>',
+  settings: '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  tube: '<path d="M7 2.5h10l-1.4 12.5H8.4z"/><path d="M7.4 6h9.2"/><path d="M10 15h4v3h-4z"/><path d="M11 18h2v3.5h-2z"/>',
+  knife: '<path d="M3.5 20.5c7-1.5 12.5-6.5 15.5-13l1.5-4-3.5 1.5C11 8 6 13.5 3.5 20.5z"/><path d="M14.5 9.5l2.5 2.5"/>' };
+const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
+document.querySelectorAll('[data-icon]').forEach((el) => { el.innerHTML = icon(el.dataset.icon); });
+
+// ---------- popovers: one open at a time; a tap outside only closes it ----------
+let openPop = null, openTrig = null;
+function closePop() { if (!openPop) return; openPop.classList.remove('open'); openTrig.classList.remove('on'); openTrig.setAttribute('aria-expanded', 'false'); openPop = openTrig = null; }
+function placePop() {
+  if (!openPop) return;
+  const a = openTrig.getBoundingClientRect(), w = openPop.offsetWidth, cx = a.left + a.width / 2;
+  const left = Math.max(8, Math.min(innerWidth - 8 - w, cx - w / 2));
+  openPop.style.left = left + 'px'; openPop.style.bottom = (innerHeight - a.top + 10) + 'px'; openPop.style.setProperty('--ox', (cx - left) + 'px');
+}
+document.querySelectorAll('[data-pop]').forEach((t) => {
+  t.setAttribute('aria-haspopup', 'dialog'); t.setAttribute('aria-expanded', 'false');
+  t.addEventListener('click', () => {
+    const p = $(t.dataset.pop); if (openPop === p) { closePop(); return; }
+    closePop(); openPop = p; openTrig = t; p.classList.add('open'); t.classList.add('on'); t.setAttribute('aria-expanded', 'true'); placePop();
+  });
+});
+addEventListener('pointerdown', (e) => {
+  if (!openPop || openPop.contains(e.target) || openTrig.contains(e.target)) return;
+  const onCanvas = !e.target.closest('.bar,.sheet'); closePop();
+  if (onCanvas) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { if (openPop) { const t = openTrig; closePop(); t.focus(); } else if (sheet.classList.contains('open')) toggleSheet(false); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !e.target.closest('input')) { e.preventDefault(); impasto.undo(); }
+});
+addEventListener('resize', placePop);
+
+// ---------- tools, colour, size ----------
+const tubesEl = $('tubes');
+tubesEl.innerHTML = PALETTE.map((t, i) => `<button class="sw${i === 0 ? ' light' : ''}" data-i="${i}" style="background:${t.hex};--d:${i * 22}ms" title="${t.name}" aria-label="${t.name}"></button>`).join('');
+tubesEl.onclick = (e) => { const b = e.target.closest('.sw'); if (!b) return; cur = +b.dataset.i; impasto.setColor(PALETTE[cur].hex); setTool('tube'); drawTubes(); };
+function drawTubes() { tubesEl.querySelectorAll('.sw').forEach((b, i) => b.classList.toggle('sel', i === cur)); $('chip').style.background = PALETTE[cur].hex; }
+const tT = $('tTube'), tK = $('tKnife');
+function setTool(t) {
+  impasto.setTool(t);
+  $('tubecol').classList.toggle('open', t === 'tube'); if (t !== 'tube' && openPop) closePop();
+  tT.classList.toggle('on', t === 'tube'); tK.classList.toggle('on', t === 'knife');
+  tT.setAttribute('aria-pressed', t === 'tube'); tK.setAttribute('aria-pressed', t === 'knife');
+  tourTool();
+}
+tT.onclick = () => setTool('tube'); tK.onclick = () => setTool('knife');
+// size belongs to the tube: three rings, the current one dark. Tap to cycle.
+const rings = [...document.querySelectorAll('#size circle')].reverse(); rings[0].classList.add('in');
+function drawSize() { rings.forEach((c, i) => c.classList.toggle('on', i === size)); $('size').setAttribute('aria-label', 'Size: ' + ['small', 'medium', 'large'][size]); }
+$('size').onclick = () => { size = (size + 1) % 3; impasto.setSize(SIZES[size]); drawSize(); setTool('tube'); };
+$('undo').onclick = () => impasto.undo();
+$('clear').onclick = () => impasto.clear();   // undo brings it back
+
+// ---------- save: Claude's save prompt where available, otherwise an ordinary download ----------
+async function saveBlob(blob) {
+  const name = `impasto-${Date.now()}.png`;
+  try { const dl = window.claude ? await window.claude.use('downloads') : null; if (dl) { await dl.save({ filename: name, data: blob }); return; } } catch (e) { return; }
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+$('save').hidden = false;
+$('save').onclick = async () => { const b = await impasto.toBlob(); if (b) saveBlob(b); };
+
+// ---------- tour: squeeze some paint, then spread it with the knife ----------
+const tour = $('tour');
+let tourStep = -1;
+const STEPS = [
+  { el: () => tT, body: () => 'Press and hold on the canvas to squeeze out paint.', done: 'tube' },
+  { el: () => tK, body: () => impasto.tool === 'knife' ? 'Now drag across the paint.' : 'Switch to the knife to spread it.', done: 'knife' }];
+function placeTour() {
+  if (tourStep < 0) return;
+  const r = STEPS[tourStep].el().getBoundingClientRect(), w = tour.offsetWidth, cx = r.left + r.width / 2;
+  const left = Math.max(12, Math.min(innerWidth - 12 - w, cx - w / 2));
+  tour.style.left = left + 'px'; tour.style.bottom = (innerHeight - r.top + 12) + 'px'; tour.style.setProperty('--ax', (cx - left) + 'px');
+}
+function showStep(i) {
+  [tT, tK].forEach((b) => b.classList.remove('pulse'));
+  if (i >= STEPS.length) { tourStep = -1; tour.classList.remove('on'); try { localStorage.setItem('impasto-tour', 'done'); } catch (e) {} return; }
+  tourStep = i; const st = STEPS[i];
+  $('tourP').textContent = st.body();
+  if (i === 0 || impasto.tool !== 'knife') st.el().classList.add('pulse');
+  placeTour(); requestAnimationFrame(() => tour.classList.add('on'));
+}
+function tourTool() { if (tourStep === 1) { $('tourP').textContent = STEPS[1].body(); tK.classList.toggle('pulse', impasto.tool !== 'knife'); placeTour(); } }
+impasto.on('strokeend', ({ tool, moved }) => {
+  if (tourStep < 0 || STEPS[tourStep].done !== tool || !moved) return;
+  tour.classList.remove('on'); setTimeout(() => showStep(tourStep + 1), tool === 'tube' ? 420 : 200);
+});
+tour.onclick = () => showStep(STEPS.length);   // tap the hint to dismiss the tour
+$('replayTour').onclick = () => { toggleSheet(false); setTool('tube'); showStep(0); };
+addEventListener('resize', placeTour);
+
+// ---------- settings sheet ----------
+// [key, label, min, max, step, note]; sections start with a string
+const SPEC = ['Tube',
+  ['nozzleMode', 'Where paint lands', 'seg', ['above', 'trail', 'under'], null, 'On touch. Above: a fixed distance over your finger. Trail: hangs behind your finger on a short string. Under: right under your fingertip.'],
+  ['offset', 'Distance', 0, 100, 1],
+  ['nozzle', 'Nozzle', 6, 40, 1], ['flow', 'Flow', 2, 30, 0.5], ['squeeze', 'Paint per squeeze', 0.5, 12, 0.5, 'Seconds'], ['slump', 'Stiffness', 0.3, 3, 0.05, 'Lower slumps more'],
+  'Knife',
+  ['blade', 'Blade width', 20, 200, 1], ['pickup', 'Pickup', 0.05, 1, 0.01], ['release', 'Release', 0.002, 0.08, 0.001, 'Lower drags paint further'],
+  ['film', 'Film left behind', 0, 1, 0.01], ['taper', 'Lift-off taper', 0, 3, 0.05], ['streaks', 'Streaks', 0, 0.8, 0.01], ['steer', 'Steering lag', 2, 40, 1, 'Steadies touch jitter'],
+  'Light and canvas',
+  ['relief', 'Relief', 0.2, 4, 0.05], ['lightAngle', 'Light angle', 0, 359, 1], ['lightHeight', 'Light height', 10, 85, 1], ['wrap', 'Shadow softness', 0, 1.5, 0.05],
+  ['rounding', 'Rounding', 0, 1.5, 0.05], ['gloss', 'Gloss', 0, 1.5, 0.05], ['shine', 'Shine', 4, 200, 1], ['weave', 'Canvas texture', 0, 3, 0.05], ['canvas', 'Canvas colour', 'color']];
+const fmt = (v, st) => typeof v !== 'number' ? v : st < 0.01 ? v.toFixed(3) : st < 0.1 ? v.toFixed(2) : st < 1 ? v.toFixed(1) : String(Math.round(v));
+const controls = $('controls'); let html = '';
+for (const it of SPEC) {
+  if (typeof it === 'string') { html += `<div class="sec">${it}</div>`; continue; }
+  const [k, lab, min, max, st, note] = it;
+  if (min === 'seg') html += `<div class="row"><div class="lab-row"><span class="l">${lab}</span></div><div class="seg" data-k="${k}">${max.map((o) => `<button data-v="${o}">${o[0].toUpperCase() + o.slice(1)}</button>`).join('')}</div>${note ? `<div class="hintx">${note}</div>` : ''}</div>`;
+  else if (min === 'color') html += `<div class="row"><div class="lab-row"><label for="c-${k}">${lab}</label><input type="color" id="c-${k}" data-k="${k}"></div></div>`;
+  else html += `<div class="row"><div class="lab-row"><label for="c-${k}">${lab}</label><span class="val" id="v-${k}"></span></div><input type="range" id="c-${k}" data-k="${k}" min="${min}" max="${max}" step="${st}">${note ? `<div class="hintx">${note}</div>` : ''}</div>`;
+}
+controls.innerHTML = html;
+const presetsEl = $('presets');
+presetsEl.innerHTML = Object.keys(PRESETS).map((n) => `<button data-p="${n}">${n}</button>`).join('');
+presetsEl.onclick = (e) => { const b = e.target.closest('button'); if (b) impasto.usePreset(b.dataset.p); };
+const STEP = {}; SPEC.forEach((it) => { if (Array.isArray(it)) STEP[it[0]] = it[4]; });
+function changed(cfg) { const o = {}; for (const k in DEFAULTS) if (cfg[k] !== DEFAULTS[k]) o[k] = cfg[k]; return o; }
+// a preset is lit when every setting matches it exactly
+const samePreset = (n, cfg) => { const p = Object.assign({}, DEFAULTS, PRESETS[n]); return Object.keys(DEFAULTS).every((k) => p[k] === cfg[k]); };
+function syncUI() {
+  const cfg = impasto.config;
+  controls.querySelectorAll('input[type=range]').forEach((el) => { const k = el.dataset.k; el.value = cfg[k]; el.style.setProperty('--pct', ((cfg[k] - el.min) / (el.max - el.min) * 100) + '%'); $('v-' + k).textContent = fmt(cfg[k], STEP[k]); });
+  controls.querySelectorAll('input[type=color]').forEach((el) => { el.value = cfg[el.dataset.k]; });
+  controls.querySelectorAll('.seg').forEach((g) => g.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === cfg[g.dataset.k])));
+  $('c-offset').closest('.row').style.opacity = cfg.nozzleMode === 'under' ? 0.4 : 1;
+  $('json').textContent = JSON.stringify(changed(cfg), null, 2);
+  presetsEl.querySelectorAll('button').forEach((b) => b.classList.toggle('on', samePreset(b.dataset.p, cfg)));
+}
+impasto.on('config', (cfg) => { try { localStorage.setItem('impasto-config', JSON.stringify(changed(cfg))); } catch (e) {} syncUI(); });
+controls.addEventListener('input', (e) => { const k = e.target.dataset.k; if (k) impasto.set({ [k]: e.target.value }); });
+controls.addEventListener('click', (e) => { const b = e.target.closest('.seg button'); if (b) impasto.set({ [b.parentNode.dataset.k]: b.dataset.v }); });
+$('resetCfg').onclick = () => impasto.usePreset('Classic');
+$('copyCfg').onclick = async () => {
+  const b = $('copyCfg');
+  try { await navigator.clipboard.writeText($('json').textContent); b.textContent = 'Copied'; }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($('json')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = 'Selected, copy it'; }
+  setTimeout(() => { b.textContent = 'Copy'; }, 1600);
+};
+const sheet = $('sheet'), devBtn = $('devBtn');
+function toggleSheet(on) { sheet.classList.toggle('open', on); devBtn.classList.toggle('on', on); devBtn.setAttribute('aria-expanded', on); if (on) closePop(); }
+devBtn.onclick = () => toggleSheet(!sheet.classList.contains('open')); $('devClose').onclick = () => toggleSheet(false);
+
+drawTubes(); drawSize(); setTool('tube'); syncUI();
+let seen = false; try { seen = localStorage.getItem('impasto-tour') === 'done'; } catch (e) {}
+if (!seen) setTimeout(() => showStep(0), 500);
+</script>
+</body>
+</html>
